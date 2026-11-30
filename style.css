@@ -692,10 +692,11 @@ body {
 
 .ex-main-text {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
+  flex-direction: column;
+  align-items: flex-start;
   width: 100%;
-  gap: 0.5rem;
+  min-width: 0;
+  gap: 0.1rem;
 }
 
 .ex-name {
@@ -703,9 +704,7 @@ body {
   font-weight: 600;
   color: var(--text-main);
   line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
 }
 
 .compact-ex-row.row-checked .ex-name {
@@ -717,8 +716,7 @@ body {
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--primary);
-  white-space: nowrap;
-  flex-shrink: 0;
+  white-space: normal;
 }
 
 [data-theme="dark"] .ex-target {
@@ -1131,7 +1129,230 @@ body {
 
 .card-action-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.45rem;
+}
+
+.btn-master-toggle {
+  width: auto;
+  flex: 1 1 12rem;
+}
+
+.status-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.status-chip {
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  padding: 0.28rem 0.6rem;
+}
+
+.status-chip.warn {
+  border-color: #f59e0b;
+  color: #b45309;
+}
+
+.status-chip.is-done {
+  border-color: #16a34a;
+  color: #166534;
+}
+
+[data-theme="dark"] .status-chip.warn {
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .status-chip.is-done {
+  color: #86efac;
+}
+
+.day-counter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.day-counter-main {
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.day-counter-main strong {
+  font-size: 1.7rem;
+}
+
+.day-counter-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.cat-tabs,
+.guide-tabs {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  padding-bottom: 0.1rem;
+}
+
+.cat-tab {
+  border: 1px solid var(--border-color);
+  background: var(--bg-card-subtle);
+  color: var(--text-main);
+  border-radius: var(--radius-full);
+  padding: 0.4rem 0.75rem;
+  font-weight: 700;
+  font-size: 0.78rem;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  min-height: 36px;
+}
+
+.cat-tab[aria-selected="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.ex-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.ex-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ex-group-head h3 {
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.ex-group-count {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.ex-group-spenst .ex-group-count {
+  color: #b45309;
+}
+
+[data-theme="dark"] .ex-group-spenst .ex-group-count {
+  color: #fbbf24;
+}
+
+.ex-group-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.compact-ex-row.cat-muskel {
+  border-left: 3px solid var(--primary);
+}
+
+.compact-ex-row.cat-spenst {
+  border-left: 3px solid #d97706;
+}
+
+.input-add-category {
+  flex: 1;
+  min-width: 8rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-family: inherit;
+}
+
+.guide-accordion {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.75rem 0.75rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.guide-panel ul {
+  margin: 0.55rem 0 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.calf-form {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.calf-form label {
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.calf-form-row {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.calf-form-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.9rem;
+  font-family: inherit;
+}
+
+.calf-error {
+  min-height: 1em;
+  font-size: 0.75rem;
+  color: #dc2626;
+}
+
+.calf-latest {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.modal-ex-remove {
+  margin-top: 0.2rem;
+}
+
+@media (max-width: 520px) {
+  .add-line-form {
+    flex-wrap: wrap;
+  }
+
+  .input-add-name,
+  .input-add-target,
+  .input-add-category {
+    flex: 1 1 100%;
+    max-width: none;
+  }
 }
 
 /* Confetti canvas */

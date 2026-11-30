@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Akilles Opptrening – Treningskalender</title>
-  <meta name="description" content="Kompakt treningsplan og git-oversikt for opptrening av akillessene i uke 24-28">
+  <meta name="description" content="Treningskalender for akillesopptrening fra 15. september 2026 til 25. januar 2027. Høyre legg 36 til 37 cm, tåhev med manual og forsiktig spenst.">
   <meta name="theme-color" content="#2563eb">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -21,9 +21,9 @@
     <!-- Topplinje -->
     <header class="compact-header">
       <div class="brand-line">
-        <span class="brand-badge">Uke 24–32</span>
+        <span class="brand-badge">Uke 24–42</span>
         <h1 class="brand-title">Akilles Trening</h1>
-        <span class="brand-progress" id="compactProgressLabel">0 fullført</span>
+        <span class="brand-progress" id="compactProgressLabel">0 av 67 økter</span>
       </div>
       <div class="header-tools no-print">
         <button id="themeToggleBtn" class="icon-btn" title="Bytt lyst/mørkt tema" aria-label="Tema">
@@ -41,11 +41,13 @@
       </div>
     </header>
 
+    <div class="status-chips" id="statusChips" aria-label="Serie, merker og leggmål"></div>
+
     <!-- Git Commit Stats Heatmap / Rutenettoversikt -->
     <section class="heatmap-section" aria-label="Treningskalender oversikt">
       <div class="heatmap-header">
         <div class="heatmap-title-wrap">
-          <span class="heatmap-title" id="heatmapTitle">📅 Fremdrift & dager</span>
+          <span class="heatmap-title" id="heatmapTitle">Fremdrift 15. sep 2026 – 25. jan 2027</span>
           <button id="extendCalendarBtn" class="btn-extend-calendar no-print" title="Utvid treningskalenderen med 4 uker">
             ➕ Utvid (+4 uker)
           </button>
@@ -55,7 +57,6 @@
           <span class="legend-item"><span class="legend-swatch workout"></span> Trening</span>
           <span class="legend-item"><span class="legend-swatch rest"></span> Hvile</span>
           <span class="legend-item"><span class="legend-swatch skipped"></span> Hoppet over</span>
-          <span class="legend-item"><span class="legend-note-mark">★</span> Notat</span>
         </div>
       </div>
 
@@ -88,25 +89,9 @@
       </div>
     </section>
 
-    <!-- Valgfri sammenleggbar info / fysiologiske prinsipper -->
-    <details class="principles-accordion no-print" id="principlesAccordion">
-      <summary class="principles-summary">
-        <span>💡 Viktige prinsipper for akillesopptrening (fysio 12. okt & 24-timers-regel)</span>
-      </summary>
-      <div class="principles-content">
-        <div class="principle-box">
-          <strong>🔥 Drop-sett til failure (12. okt fysio):</strong> 1 cm muskelforskjell i leggen. Umiddelbart etter siste sett med ett-beins tåhev, begynn på tobeins opp og ett bein ned til failure for å øke belastningen og dra ut det siste av muskelen.
-        </div>
-        <div class="principle-box">
-          <strong>⏱️ Annenhver dag:</strong> Kollagensyntesen i akillessenen trenger 36–48 timer hvile for superkompensasjon og forsterkning.
-        </div>
-        <div class="principle-box">
-          <strong>🚦 24-timers-regelen:</strong> Smerte under trening opptil 3–4/10 er tillatt, men eventuell morgenstivhet neste dag skal være tilbake til baseline før neste økt.
-        </div>
-        <div class="principle-box">
-          <strong>🤸 Fri form på øktene:</strong> Marker dagen som fullført uavhengig av sjekkliste, og legg til eller slett øvelseslinjer etter behov.
-        </div>
-      </div>
+    <details class="guide-accordion no-print" id="guideAccordion">
+      <summary class="principles-summary">Slik trener du, muskelbygging og spenst</summary>
+      <div id="guideMount"></div>
     </details>
   </div>
 
@@ -149,23 +134,16 @@
   <div id="exerciseModal" class="modal-backdrop hidden no-print">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>Tilpass øvelser for ukene</h2>
+        <h2>Øvelseslisten</h2>
         <button id="closeModalBtn" class="close-btn" aria-label="Lukk">&times;</button>
       </div>
       <div class="modal-body">
         <p class="modal-intro">
-          Tilpass de 3 øvelsene for hver uke etter avtale med fysioterapeuten din. Endringene lagres i nettleseren.
+          Listen er den samme på hver treningsdag frem til 25. januar 2027.
+          Kryss av det du gjør. Du trenger ikke ta alle øvelsene samme økt.
         </p>
-        <div class="week-selector">
-          <label for="modalWeekSelect">Velg uke å redigere:</label>
-          <select id="modalWeekSelect">
-            <option value="0">Uke 24 (15. sep – 21. sep)</option>
-            <option value="1">Uke 25 (22. sep – 28. sep)</option>
-            <option value="2">Uke 26 (29. sep – 5. okt)</option>
-            <option value="3">Uke 27/28 (6. okt – 15. okt)</option>
-          </select>
-        </div>
         <div id="modalExercisesForm" class="exercises-form"></div>
+        <button type="button" id="addModalExerciseBtn" class="btn btn-secondary">Legg til øvelse</button>
       </div>
       <div class="modal-footer">
         <button id="restoreDefaultExercisesBtn" class="btn btn-secondary">Tilbakestill standard</button>

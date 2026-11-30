@@ -1,47 +1,52 @@
 /**
  * app.js
- * Forenklet og kompakt treningsapplikasjon for Akilles Senerehabilitering
+ * Treningskalender for akillesopptrening, frem til 25. januar 2027.
  */
 
 import {
   generatePlan,
   calculateStats,
-  isDayFullyCompleted,
-  hasDayNote,
+  isDayTrained,
   getDayExercises,
+  getDayProgress,
   extendDateByWeeks,
   formatDateKey,
+  formatCount,
+  formatCm,
+  parseCalfCm,
+  parseDateKey,
   formatNorwegianDate,
-  DEFAULT_EXERCISES,
-  STANDARD_EXERCISES
+  recordCalfMeasurement,
+  latestCalfMeasurement,
+  cloneExerciseSet,
+  categoryOf,
+  CATEGORIES,
+  GUIDE_SECTIONS,
+  PLAN_START,
+  PLAN_END,
+  CALF_START_CM,
+  CALF_TARGET_CM
 } from './tracker-core.js';
 
-// Nøkkel for localStorage
 const STORAGE_KEY = 'fysio_plan_akilles_storage_v1';
+const START_REHAB_WEEK = 24;
 
-// Standard app-tilstand
 let state = {
   completedDays: {},
   completedExercises: {},
   skippedDays: {},
-  notes: {},
-  customWeeklyExercises: {},
   dayExercises: {},
+  exerciseSet: null,
+  calfLog: [],
+  listFilter: 'alle',
   theme: 'light',
   selectedDateKey: null,
-  endDate: '2026-12-31'
+  endDate: PLAN_END
 };
 
-// Start- og sluttdatoer for perioden (Starter tirsdag 15. september, standard ut desember)
-const START_DATE = '2026-09-15';
-const DEFAULT_END_DATE = '2026-12-31';
-const START_REHAB_WEEK = 24;
-
 let currentPlan = null;
+let pendingSkipDay = null;
 
-/**
- * Laster tilstand fra localStorage
- */
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -49,21 +54,26 @@ function loadState() {
       const parsed = JSON.parse(raw);
       state = { ...state, ...parsed };
     }
-    // Sørg for at kalenderen utvides til minst 31. desember for eksisterende lagret tilstand
-    if (!state.endDate || state.endDate < DEFAULT_END_DATE) {
-      state.endDate = DEFAULT_END_DATE;
-    }
-    if (!state.dayExercises) {
-      state.dayExercises = {};
-    }
   } catch (err) {
     console.warn('Kunne ikke laste tilstand fra localStorage:', err);
   }
+
+  if (!state.endDate || state.endDate < PLAN_END) {
+    state.endDate = PLAN_END;
+  }
+  if (!Array.isArray(state.exerciseSet)) {
+    state.exerciseSet = cloneExerciseSet();
+  }
+  if (!Array.isArray(state.calfLog)) state.calfLog = [];
+  if (!state.completedDays) state.completedDays = {};
+  if (!state.completedExercises) state.completedExercises = {};
+  if (!state.skippedDays) state.skippedDays = {};
+  if (state.listFilter !== 'muskel' && state.listFilter !== 'spenst') {
+    state.listFilter = 'alle';
+  }
+  delete state.notes;
 }
 
-/**
- * Lagrer tilstand til localStorage
- */
 function saveState() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -72,84 +82,69 @@ function saveState() {
   }
 }
 
-/**
- * Initialiserer appen
- */
 function init() {
   loadState();
 
-  // Initialiser tema
   const savedTheme = state.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   applyTheme(savedTheme);
 
-  // Bygg planen
   rebuildPlan();
 
-  // Bestem innledende valgt dag
   const todayKey = formatDateKey(new Date());
-  const foundToday = currentPlan.days.find(d => d.dateKey === todayKey);
-  
-  if (state.selectedDateKey && currentPlan.days.some(d => d.dateKey === state.selectedDateKey)) {
-    // Behold lagret valgt dag
-  } else if (foundToday) {
-    state.selectedDateKey = foundToday.dateKey;
-  } else {
-    // Standard er første dag i perioden (15. sep)
-    state.selectedDateKey = currentPlan.days[0].dateKey;
+  const foundToday = currentPlan.days.find((d) => d.dateKey === todayKey);
+
+  if (!(state.selectedDateKey && currentPlan.days.some((d) => d.dateKey === state.selectedDateKey))) {
+    state.selectedDateKey = foundToday ? foundToday.dateKey : currentPlan.days[0].dateKey;
   }
 
   setupEventListeners();
+  renderGuide();
   renderAll();
 }
 
 function rebuildPlan() {
-  const endDate = state.endDate || DEFAULT_END_DATE;
-  currentPlan = generatePlan(START_DATE, endDate, START_REHAB_WEEK, state.customWeeklyExercises, state.skippedDays || {});
+  const endDate = state.endDate || PLAN_END;
+  currentPlan = generatePlan(
+    PLAN_START,
+    endDate,
+    START_REHAB_WEEK,
+    {},
+    state.skippedDays || {}
+  );
 }
 
-/**
- * Påfør tema
- */
 function applyTheme(theme) {
   state.theme = theme;
   document.documentElement.setAttribute('data-theme', theme);
   saveState();
 }
 
-/**
- * Event listeners
- */
 function setupEventListeners() {
-  // Tema-veksler
   const themeToggleBtn = document.getElementById('themeToggleBtn');
   if (themeToggleBtn) {
     themeToggleBtn.addEventListener('click', () => {
-      const newTheme = state.theme === 'dark' ? 'light' : 'dark';
-      applyTheme(newTheme);
+      applyTheme(state.theme === 'dark' ? 'light' : 'dark');
     });
   }
 
-  // Info toggle / åpne prinsipper
   const infoToggleBtn = document.getElementById('infoToggleBtn');
-  const principlesAccordion = document.getElementById('principlesAccordion');
-  if (infoToggleBtn && principlesAccordion) {
+  const guideAccordion = document.getElementById('guideAccordion');
+  if (infoToggleBtn && guideAccordion) {
     infoToggleBtn.addEventListener('click', () => {
-      principlesAccordion.open = !principlesAccordion.open;
-      if (principlesAccordion.open) {
-        principlesAccordion.scrollIntoView({ behavior: 'smooth' });
+      guideAccordion.open = !guideAccordion.open;
+      if (guideAccordion.open) {
+        guideAccordion.scrollIntoView({ behavior: 'smooth' });
       }
     });
   }
 
-  // Nullstill avkrysninger
   const resetBtn = document.getElementById('resetCheckboxesBtn');
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
-      if (confirm('Vil du nullstille alle avkrysninger, egne linjer og overhoppede dager i treningsplanen?')) {
+      if (confirm('Vil du nullstille avkrysninger og overhoppede dager? Øvelseslisten og leggmål blir liggende.')) {
         state.completedDays = {};
         state.completedExercises = {};
         state.skippedDays = {};
-        state.notes = {};
         state.dayExercises = {};
         rebuildPlan();
         saveState();
@@ -158,56 +153,45 @@ function setupEventListeners() {
     });
   }
 
-  // Utvid treningskalenderen (+4 uker)
   const extendBtn = document.getElementById('extendCalendarBtn');
   if (extendBtn) {
     extendBtn.addEventListener('click', () => {
-      const currentEnd = state.endDate || DEFAULT_END_DATE;
-      const newEnd = extendDateByWeeks(currentEnd, 4);
-      state.endDate = newEnd;
+      const currentEnd = state.endDate || PLAN_END;
+      state.endDate = extendDateByWeeks(currentEnd, 4);
       rebuildPlan();
       saveState();
       renderAll();
     });
   }
 
-  // Dag-velger knapper
   const prevDayBtn = document.getElementById('prevDayBtn');
-  if (prevDayBtn) {
-    prevDayBtn.addEventListener('click', () => {
-      stepDay(-1);
-    });
-  }
+  if (prevDayBtn) prevDayBtn.addEventListener('click', () => stepDay(-1));
 
   const nextDayBtn = document.getElementById('nextDayBtn');
-  if (nextDayBtn) {
-    nextDayBtn.addEventListener('click', () => {
-      stepDay(1);
-    });
-  }
+  if (nextDayBtn) nextDayBtn.addEventListener('click', () => stepDay(1));
 
   const todayJumpBtn = document.getElementById('todayJumpBtn');
   if (todayJumpBtn) {
     todayJumpBtn.addEventListener('click', () => {
       const todayKey = formatDateKey(new Date());
-      const hasToday = currentPlan.days.find(d => d.dateKey === todayKey);
-      if (hasToday) {
-        selectDate(todayKey);
-      } else {
-        // Hvis i dag er utenfor intervallet, velg dag 1
-        selectDate(currentPlan.days[0].dateKey);
-      }
+      const hasToday = currentPlan.days.find((d) => d.dateKey === todayKey);
+      selectDate(hasToday ? todayKey : currentPlan.days[0].dateKey);
     });
   }
 
-  // Modal for tilpasning av øvelser
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.getElementById('skipModal')?.classList.add('hidden');
+    document.getElementById('exerciseModal')?.classList.add('hidden');
+    pendingSkipDay = null;
+  });
+
   setupModalListeners();
-  // Modal for hopping over dager
   setupSkipModalListeners();
 }
 
 function stepDay(offset) {
-  const currentIndex = currentPlan.days.findIndex(d => d.dateKey === state.selectedDateKey);
+  const currentIndex = currentPlan.days.findIndex((d) => d.dateKey === state.selectedDateKey);
   if (currentIndex === -1) return;
   const newIndex = currentIndex + offset;
   if (newIndex >= 0 && newIndex < currentPlan.days.length) {
@@ -220,80 +204,133 @@ function selectDate(dateKey) {
   saveState();
   renderHeatmap();
   renderSelectedDayView();
+  const card = document.getElementById('dayActionCard');
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function setupModalListeners() {
   const editExercisesBtn = document.getElementById('editExercisesBtn');
   const exerciseModal = document.getElementById('exerciseModal');
   const closeModalBtn = document.getElementById('closeModalBtn');
-  const modalWeekSelect = document.getElementById('modalWeekSelect');
   const saveExercisesBtn = document.getElementById('saveExercisesBtn');
   const restoreDefaultBtn = document.getElementById('restoreDefaultExercisesBtn');
+  const addModalExerciseBtn = document.getElementById('addModalExerciseBtn');
 
-  if (editExercisesBtn && exerciseModal) {
-    editExercisesBtn.addEventListener('click', () => {
-      populateWeekSelectOptions();
-      populateModalExercises(modalWeekSelect.value || '0');
-      exerciseModal.classList.remove('hidden');
-    });
+  if (!editExercisesBtn || !exerciseModal) return;
 
+  editExercisesBtn.addEventListener('click', () => {
+    populateModalExercises();
+    exerciseModal.classList.remove('hidden');
+  });
+
+  exerciseModal.addEventListener('click', (event) => {
+    if (event.target === exerciseModal) exerciseModal.classList.add('hidden');
+  });
+
+  if (closeModalBtn) {
     closeModalBtn.addEventListener('click', () => {
       exerciseModal.classList.add('hidden');
     });
+  }
 
-    modalWeekSelect.addEventListener('change', () => {
-      populateModalExercises(modalWeekSelect.value);
-    });
-
+  if (saveExercisesBtn) {
     saveExercisesBtn.addEventListener('click', () => {
-      saveModalExercises(modalWeekSelect.value);
+      saveModalExercises();
       exerciseModal.classList.add('hidden');
-      rebuildPlan();
       saveState();
       renderAll();
     });
+  }
 
+  if (restoreDefaultBtn) {
     restoreDefaultBtn.addEventListener('click', () => {
-      const weekIdx = parseInt(modalWeekSelect.value, 10);
-      if (confirm(`Vil du tilbakestille øvelsene for uke ${START_REHAB_WEEK + weekIdx} til standard?`)) {
-        if (state.customWeeklyExercises) {
-          delete state.customWeeklyExercises[weekIdx];
-        }
+      if (confirm('Vil du tilbakestille øvelseslisten til standardopplegget?')) {
+        state.exerciseSet = cloneExerciseSet();
         saveState();
-        rebuildPlan();
-        populateModalExercises(weekIdx);
+        populateModalExercises();
         renderAll();
       }
     });
   }
-}
 
-function populateWeekSelectOptions() {
-  const select = document.getElementById('modalWeekSelect');
-  if (!select || !currentPlan || !currentPlan.weeks) return;
-  const currentVal = select.value;
-  select.innerHTML = '';
-  currentPlan.weeks.forEach(w => {
-    const opt = document.createElement('option');
-    opt.value = String(w.weekIndex);
-    const firstDay = w.days[0];
-    const lastDay = w.days[w.days.length - 1];
-    opt.textContent = `Uke ${w.rehabWeek} (${firstDay.dayNumber}. ${firstDay.monthName.slice(0, 3)} – ${lastDay.dayNumber}. ${lastDay.monthName.slice(0, 3)})`;
-    select.appendChild(opt);
-  });
-  if (currentVal && Array.from(select.options).some(o => o.value === currentVal)) {
-    select.value = currentVal;
+  if (addModalExerciseBtn) {
+    addModalExerciseBtn.addEventListener('click', () => {
+      appendModalExerciseCard({
+        id: `ex-${Date.now()}`,
+        name: '',
+        target: '',
+        description: '',
+        category: 'muskel'
+      });
+    });
   }
 }
 
-let pendingSkipDay = null;
+function populateModalExercises() {
+  const container = document.getElementById('modalExercisesForm');
+  if (!container) return;
+  container.innerHTML = '';
+  const list = Array.isArray(state.exerciseSet) ? state.exerciseSet : cloneExerciseSet();
+  list.forEach((exercise) => appendModalExerciseCard(exercise));
+}
+
+function appendModalExerciseCard(exercise) {
+  const container = document.getElementById('modalExercisesForm');
+  if (!container) return;
+
+  const card = document.createElement('div');
+  card.className = 'exercise-form-card';
+  card.dataset.id = exercise.id;
+  card.innerHTML = `
+    <div class="form-group">
+      <label>Øvelse</label>
+      <input type="text" class="modal-ex-name" value="${escapeHtml(exercise.name)}" />
+    </div>
+    <div class="form-group">
+      <label>Mål / sett × repetisjoner</label>
+      <input type="text" class="modal-ex-target" value="${escapeHtml(exercise.target || '')}" />
+    </div>
+    <div class="form-group">
+      <label>Kort tips</label>
+      <input type="text" class="modal-ex-desc" value="${escapeHtml(exercise.description || '')}" />
+    </div>
+    <div class="form-group">
+      <label>Gruppe</label>
+      <select class="modal-ex-cat">
+        <option value="muskel" ${categoryOf(exercise) === 'muskel' ? 'selected' : ''}>Muskelbygging</option>
+        <option value="spenst" ${categoryOf(exercise) === 'spenst' ? 'selected' : ''}>Spenst</option>
+      </select>
+    </div>
+    <button type="button" class="btn-remove-line modal-ex-remove">Fjern fra listen</button>
+  `;
+  card.querySelector('.modal-ex-remove').addEventListener('click', () => {
+    card.remove();
+  });
+  container.appendChild(card);
+}
+
+function saveModalExercises() {
+  const cards = document.querySelectorAll('#modalExercisesForm .exercise-form-card');
+  const updated = [];
+  cards.forEach((card, index) => {
+    const name = card.querySelector('.modal-ex-name').value.trim();
+    if (!name) return;
+    updated.push({
+      id: card.dataset.id || `ex-${Date.now()}-${index}`,
+      name,
+      target: card.querySelector('.modal-ex-target').value.trim() || 'Etter behov',
+      description: card.querySelector('.modal-ex-desc').value.trim(),
+      category: categoryOf({ category: card.querySelector('.modal-ex-cat').value })
+    });
+  });
+  state.exerciseSet = updated;
+}
 
 function setupSkipModalListeners() {
   const skipModal = document.getElementById('skipModal');
   const closeSkipModalBtn = document.getElementById('closeSkipModalBtn');
   const cancelSkipBtn = document.getElementById('cancelSkipBtn');
   const confirmSkipBtn = document.getElementById('confirmSkipBtn');
-
   if (!skipModal) return;
 
   const closeModal = () => {
@@ -303,6 +340,9 @@ function setupSkipModalListeners() {
 
   if (closeSkipModalBtn) closeSkipModalBtn.addEventListener('click', closeModal);
   if (cancelSkipBtn) cancelSkipBtn.addEventListener('click', closeModal);
+  skipModal.addEventListener('click', (event) => {
+    if (event.target === skipModal) closeModal();
+  });
 
   if (confirmSkipBtn) {
     confirmSkipBtn.addEventListener('click', () => {
@@ -310,18 +350,10 @@ function setupSkipModalListeners() {
       const selectedRadio = document.querySelector('input[name="skipOptionRadio"]:checked');
       const skipOption = selectedRadio ? selectedRadio.value : 'shift';
 
-      if (!state.skippedDays) {
-        state.skippedDays = {};
-      }
+      if (!state.skippedDays) state.skippedDays = {};
       state.skippedDays[pendingSkipDay.dateKey] = skipOption;
-
-      // Fjern fullført status for denne dagen dersom den fantes
-      if (state.completedDays) {
-        delete state.completedDays[pendingSkipDay.dateKey];
-      }
-      if (state.completedExercises) {
-        delete state.completedExercises[pendingSkipDay.dateKey];
-      }
+      if (state.completedDays) delete state.completedDays[pendingSkipDay.dateKey];
+      if (state.completedExercises) delete state.completedExercises[pendingSkipDay.dateKey];
 
       closeModal();
       rebuildPlan();
@@ -337,109 +369,82 @@ function openSkipModal(day) {
   const titleEl = document.getElementById('skipModalTitle');
   const introEl = document.getElementById('skipModalIntro');
 
-  if (titleEl) {
-    titleEl.textContent = `Hopp over: ${day.formattedDate}`;
-  }
+  if (titleEl) titleEl.textContent = `Hopp over: ${day.formattedDate}`;
   if (introEl) {
-    introEl.textContent = `Velg hvordan treningsplanen skal justeres for ${day.formattedDate} (Uke ${day.rehabWeek}, Økt ${day.workoutNumber}):`;
+    introEl.textContent = `Velg hvordan planen skal justeres for ${day.formattedDate} (uke ${day.rehabWeek}, økt ${day.workoutNumber}):`;
   }
 
-  // Nullstill til 'shift' som standard
   const shiftRadio = document.querySelector('input[name="skipOptionRadio"][value="shift"]');
   if (shiftRadio) shiftRadio.checked = true;
-
-  if (skipModal) {
-    skipModal.classList.remove('hidden');
-  }
+  if (skipModal) skipModal.classList.remove('hidden');
 }
 
-function populateModalExercises(weekIndexStr) {
-  const weekIdx = parseInt(weekIndexStr, 10);
-  const container = document.getElementById('modalExercisesForm');
-  if (!container) return;
-
-  const currentExs = (state.customWeeklyExercises && state.customWeeklyExercises[weekIdx]) || DEFAULT_EXERCISES[weekIdx] || DEFAULT_EXERCISES.default || STANDARD_EXERCISES;
-
-  container.innerHTML = '';
-  currentExs.forEach((ex, idx) => {
-    const card = document.createElement('div');
-    card.className = 'exercise-form-card';
-    card.innerHTML = `
-      <h4>Øvelse ${idx + 1}</h4>
-      <div class="form-group">
-        <label>Navn på øvelse:</label>
-        <input type="text" class="modal-ex-name" data-idx="${idx}" value="${escapeHtml(ex.name)}" />
-      </div>
-      <div class="form-group">
-        <label>Mål / Sett x Repetisjoner:</label>
-        <input type="text" class="modal-ex-target" data-idx="${idx}" value="${escapeHtml(ex.target)}" />
-      </div>
-      <div class="form-group">
-        <label>Instruksjon / Tips:</label>
-        <input type="text" class="modal-ex-desc" data-idx="${idx}" value="${escapeHtml(ex.description)}" />
-      </div>
-    `;
-    container.appendChild(card);
-  });
-}
-
-function saveModalExercises(weekIndexStr) {
-  const weekIdx = parseInt(weekIndexStr, 10);
-  const names = document.querySelectorAll('.modal-ex-name');
-  const targets = document.querySelectorAll('.modal-ex-target');
-  const descs = document.querySelectorAll('.modal-ex-desc');
-
-  const updated = [];
-  names.forEach((nameInput, i) => {
-    updated.push({
-      id: `ex-${i + 1}`,
-      name: nameInput.value.trim() || `Øvelse ${i + 1}`,
-      target: targets[i].value.trim() || '3 sett',
-      description: descs[i].value.trim()
-    });
-  });
-
-  if (!state.customWeeklyExercises) {
-    state.customWeeklyExercises = {};
-  }
-  state.customWeeklyExercises[weekIdx] = updated;
-}
-
-/**
- * Hovedrender
- */
 function renderAll() {
   renderHeaderStats();
   renderHeatmap();
   renderSelectedDayView();
 }
 
-/**
- * Oppdaterer topplinjestatistikk
- */
 function renderHeaderStats() {
   const stats = calculateStats(currentPlan, state);
   const label = document.getElementById('compactProgressLabel');
   if (label) {
-    label.textContent = `${stats.completedWorkouts} av ${stats.totalWorkouts} fullført (${stats.percentage}%)`;
+    label.textContent = `${stats.completedWorkouts} av ${stats.totalWorkouts} økter (${stats.percentage}%)`;
   }
+
   const badge = document.querySelector('.brand-badge');
   if (badge && currentPlan.days.length > 0) {
     const firstWeek = currentPlan.days[0].rehabWeek;
     const lastWeek = currentPlan.days[currentPlan.days.length - 1].rehabWeek;
     badge.textContent = `Uke ${firstWeek}–${lastWeek}`;
   }
+
   const heatmapTitle = document.getElementById('heatmapTitle');
   if (heatmapTitle && currentPlan.days.length > 0) {
     const firstDay = currentPlan.days[0];
     const lastDay = currentPlan.days[currentPlan.days.length - 1];
-    heatmapTitle.textContent = `📅 Fremdrift & dager (${firstDay.dayNumber}. ${firstDay.monthName.slice(0, 3)} – ${lastDay.dayNumber}. ${lastDay.monthName.slice(0, 3)})`;
+    const firstYear = firstDay.date.getFullYear();
+    const lastYear = lastDay.date.getFullYear();
+    heatmapTitle.textContent = `Fremdrift ${firstDay.dayNumber}. ${firstDay.monthName.slice(0, 3)} ${firstYear} – ${lastDay.dayNumber}. ${lastDay.monthName.slice(0, 3)} ${lastYear}`;
   }
+
+  renderStatusChips(stats);
+  updateCalfReadout();
 }
 
-/**
- * Git commit-style heatmap rutenett
- */
+function renderStatusChips(stats) {
+  const el = document.getElementById('statusChips');
+  if (!el) return;
+
+  const chips = [];
+  if (stats.currentStreak > 0) {
+    const unit = stats.currentStreak === 1 ? 'økt' : 'økter';
+    chips.push(`<span class="status-chip">Serie: ${stats.currentStreak} ${unit}</span>`);
+  }
+
+  if (stats.milestone.next) {
+    const unit = stats.milestone.remaining === 1 ? 'økt' : 'økter';
+    chips.push(`<span class="status-chip">Neste merke: ${stats.milestone.next} · ${stats.milestone.remaining} ${unit} igjen</span>`);
+  } else if (stats.milestone.latest) {
+    chips.push(`<span class="status-chip">Merke: ${stats.milestone.latest} økter</span>`);
+  }
+
+  const calf = latestCalfMeasurement(state);
+  if (calf) {
+    const done = calf.cm >= CALF_TARGET_CM ? ' is-done' : '';
+    chips.push(`<span class="status-chip${done}">Høyre legg ${formatCm(calf.cm)} cm · mål ${CALF_TARGET_CM}</span>`);
+  } else {
+    chips.push(`<span class="status-chip">Høyre legg ${CALF_START_CM} cm ved start · mål ${CALF_TARGET_CM}</span>`);
+  }
+
+  if (stats.nudge) {
+    const warn = stats.nudge.type === 'missed' ? ' warn' : '';
+    chips.push(`<span class="status-chip${warn}">${escapeHtml(stats.nudge.text)}</span>`);
+  }
+
+  el.innerHTML = chips.join('');
+}
+
 function renderHeatmap() {
   const grid = document.getElementById('heatmapGrid');
   if (!grid) return;
@@ -447,466 +452,376 @@ function renderHeatmap() {
   grid.innerHTML = '';
   const todayKey = formatDateKey(new Date());
 
-  currentPlan.days.forEach(day => {
-    const isCompleted = isDayFullyCompleted(day, state);
+  currentPlan.days.forEach((day) => {
+    const trained = isDayTrained(day, state);
     const isSelected = day.dateKey === state.selectedDateKey;
     const isToday = day.dateKey === todayKey;
+    const progress = getDayProgress(day, state);
 
     const cell = document.createElement('button');
     cell.type = 'button';
     cell.className = 'heat-box';
     cell.dataset.dateKey = day.dateKey;
 
-    // Bestem statusklasse
-    if (day.isSkipped) {
-      cell.classList.add('status-skipped');
-    } else if (day.isWorkoutDay) {
-      if (isCompleted) {
-        cell.classList.add('status-completed');
-      } else {
-        cell.classList.add('status-workout');
-      }
-    } else {
-      cell.classList.add('status-rest');
-    }
+    if (day.isSkipped) cell.classList.add('status-skipped');
+    else if (day.isWorkoutDay) cell.classList.add(trained ? 'status-completed' : 'status-workout');
+    else cell.classList.add('status-rest');
 
-    if (isSelected) {
-      cell.classList.add('is-selected');
-    }
-    if (isToday) {
-      cell.classList.add('is-today');
-    }
+    if (isSelected) cell.classList.add('is-selected');
+    if (isToday) cell.classList.add('is-today');
 
-    const hasNote = hasDayNote(day.dateKey, state);
-
-    // Innhold i firkanten: kort ukedag og dagnummer (f.eks. Ti 15)
     const dayShortNor = day.dayNameShort.slice(0, 2);
     cell.innerHTML = `
       <span class="heat-day">${dayShortNor}</span>
       <span class="heat-num">${day.dayNumber}</span>
-      ${isCompleted ? '<span class="heat-check">✓</span>' : day.isSkipped ? '<span class="heat-check">✕</span>' : ''}
-      ${hasNote ? '<span class="heat-note" title="Alternativ trening / notat">★</span>' : ''}
+      ${trained ? '<span class="heat-check">✓</span>' : day.isSkipped ? '<span class="heat-check">✕</span>' : ''}
     `;
 
-    // Tooltip / tittel for firkanten
     let tooltip = `${day.formattedDate}: `;
     if (day.isSkipped) {
-      tooltip += day.skipOption === 'shift' ? 'Hoppet over (forsjøv resten)' : 'Hoppet over (ikke forskjøvet)';
+      tooltip += day.skipOption === 'shift' ? 'Hoppet over (forskyv resten)' : 'Hoppet over (ikke forskjøvet)';
     } else if (day.isWorkoutDay) {
-      tooltip += isCompleted ? `Økt #${day.workoutNumber} (Fullført ✓)` : `Økt #${day.workoutNumber} (Planlagt)`;
+      tooltip += trained
+        ? `Økt ${day.workoutNumber} trent · ${formatCount(progress.checked, progress.total)}`
+        : `Økt ${day.workoutNumber} planlagt · ${formatCount(progress.checked, progress.total)}`;
     } else {
-      tooltip += 'Hviledag / restitusjon';
-    }
-    if (hasNote) {
-      const notePreview = String(state.notes[day.dateKey]).trim();
-      tooltip += ` · ★ ${notePreview.length > 60 ? notePreview.slice(0, 57) + '…' : notePreview}`;
+      tooltip += 'Hviledag';
     }
     cell.title = tooltip;
     cell.setAttribute('aria-label', tooltip);
 
-    cell.addEventListener('click', () => {
-      selectDate(day.dateKey);
-    });
-
+    cell.addEventListener('click', () => selectDate(day.dateKey));
     grid.appendChild(cell);
   });
 }
 
-/**
- * Viser detaljer og sjekkbokser for aktivt valgt dag
- */
 function renderSelectedDayView() {
-  const day = currentPlan.days.find(d => d.dateKey === state.selectedDateKey) || currentPlan.days[0];
-  const isCompleted = isDayFullyCompleted(day, state);
+  const day = currentPlan.days.find((d) => d.dateKey === state.selectedDateKey) || currentPlan.days[0];
+  const trained = isDayTrained(day, state);
   const todayKey = formatDateKey(new Date());
   const isToday = day.dateKey === todayKey;
+  const progress = getDayProgress(day, state);
 
-  // Oppdater tittel og undertittel i navbaren
   const titleEl = document.getElementById('selectedDayTitle');
   const subEl = document.getElementById('selectedDaySub');
   const todayChip = document.getElementById('todayJumpBtn');
 
-  if (titleEl) {
-    titleEl.textContent = day.formattedDate;
-  }
+  if (titleEl) titleEl.textContent = day.formattedDate;
 
   if (subEl) {
-    const noteTag = hasDayNote(day.dateKey, state)
-      ? ' · <span class="tag-alt-note">★ Alternativ</span>'
-      : '';
     if (day.isSkipped) {
       const modeText = day.skipOption === 'shift' ? 'Planen videre er forskjøvet' : 'Ikke forskjøvet';
-      subEl.innerHTML = `Uke ${day.rehabWeek} · <span class="tag-skipped">Hoppet over (${modeText})</span>${noteTag}`;
+      subEl.innerHTML = `Uke ${day.rehabWeek} · <span class="tag-skipped">Hoppet over (${modeText})</span>`;
     } else if (day.isWorkoutDay) {
-      subEl.innerHTML = `Uke ${day.rehabWeek} · <strong>Økt ${day.workoutNumber} av ${currentPlan.totalWorkoutDays}</strong>${isCompleted ? ' · <span class="tag-done">Fullført ✓</span>' : ''}${noteTag}`;
+      subEl.innerHTML = `Uke ${day.rehabWeek} · <strong>Økt ${day.workoutNumber} av ${currentPlan.totalWorkoutDays}</strong>${trained ? ' · <span class="tag-done">Trent</span>' : ''}`;
     } else {
-      subEl.innerHTML = `Uke ${day.rehabWeek} · <strong>Hviledag / restitusjon</strong>${noteTag}`;
+      subEl.innerHTML = `Uke ${day.rehabWeek} · <strong>Hviledag</strong>`;
     }
   }
 
   if (todayChip) {
     if (isToday) {
       todayChip.classList.add('active-today');
-      todayChip.textContent = 'I dag 📍';
+      todayChip.textContent = 'I dag';
     } else {
       todayChip.classList.remove('active-today');
       todayChip.textContent = 'Gå til i dag';
     }
   }
 
-  // Deaktiver forrige/neste-knapp dersom vi er i ytterkant
-  const dayIndex = currentPlan.days.findIndex(d => d.dateKey === day.dateKey);
+  const dayIndex = currentPlan.days.findIndex((d) => d.dateKey === day.dateKey);
   const prevBtn = document.getElementById('prevDayBtn');
   const nextBtn = document.getElementById('nextDayBtn');
   if (prevBtn) prevBtn.disabled = dayIndex === 0;
   if (nextBtn) nextBtn.disabled = dayIndex === currentPlan.days.length - 1;
 
-  // Render kortets innhold
   const card = document.getElementById('dayActionCard');
   if (!card) return;
 
   if (day.isSkipped) {
-    // Hoppet over dag
     const modeDesc = day.skipOption === 'shift'
       ? 'Planen videre er forskjøvet slik at neste hviledag ble treningsdag.'
-      : 'Dagen utgikk uten at etterfølgende dager ble flyttet.';
-
+      : 'Dagen utgikk uten at dagene etter ble flyttet.';
     card.className = 'day-action-card skipped';
     card.innerHTML = `
       <div class="skipped-row">
-        <span class="skipped-badge-icon">⏭️</span>
+        <span class="skipped-badge-icon" aria-hidden="true">⏭</span>
         <div class="skipped-row-body">
           <div class="skipped-row-title">Hoppet over treningsdag</div>
-          <div class="skipped-row-text">
-            ${modeDesc}
-          </div>
+          <div class="skipped-row-text">${modeDesc}</div>
         </div>
       </div>
       <div class="card-action-bar">
-        <button id="restoreSkippedDayBtn" class="btn-restore-skipped" data-date-key="${day.dateKey}">
-          ↩️ Angre hopp over (gjenopprett som treningsdag)
+        <button id="restoreSkippedDayBtn" class="btn-restore-skipped" type="button">
+          Angre hopp over
         </button>
       </div>
-      ${buildAltNoteHtml(day, 'Notat for dagen (f.eks. sykdom, reise)...')}
     `;
-
-    const restoreBtn = card.querySelector('#restoreSkippedDayBtn');
-    if (restoreBtn) {
-      restoreBtn.addEventListener('click', () => {
-        if (state.skippedDays) {
-          delete state.skippedDays[day.dateKey];
-        }
-        rebuildPlan();
-        saveState();
-        renderAll();
-      });
-    }
-
-    bindAltNoteInput(card, day);
-
-  } else if (day.isWorkoutDay) {
-    const exercises = getDayExercises(day, state);
-    const dayExs = (state.completedExercises && state.completedExercises[day.dateKey]) || {};
-    const hasCustomDayLines = !!(state.dayExercises && state.dayExercises[day.dateKey]);
-
-    let rowsHtml = '';
-    if (exercises.length === 0) {
-      rowsHtml = '<div class="no-exercises-msg">Ingen øvelser på denne treningsdagen. Legg til en linje nedenfor!</div>';
-    } else {
-      exercises.forEach((ex, idx) => {
-        const isChecked = !!dayExs[ex.id];
-        rowsHtml += `
-          <div class="compact-ex-row ${isChecked ? 'row-checked' : ''}" data-ex-id="${escapeHtml(ex.id)}">
-            <label class="compact-ex-check-label">
-              <input 
-                type="checkbox" 
-                class="compact-ex-check" 
-                data-date-key="${day.dateKey}" 
-                data-ex-id="${escapeHtml(ex.id)}" 
-                ${isChecked ? 'checked' : ''}
-              />
-              <span class="ex-idx">${idx + 1}</span>
-              <span class="ex-main-text" title="${escapeHtml(ex.description || '')}">
-                <strong class="ex-name">${escapeHtml(ex.name)}</strong>
-                <span class="ex-target">${escapeHtml(ex.target || '')}</span>
-              </span>
-            </label>
-            <button 
-              type="button" 
-              class="btn-remove-line" 
-              data-date-key="${day.dateKey}" 
-              data-ex-id="${escapeHtml(ex.id)}" 
-              title="Fjern linje"
-              aria-label="Fjern ${escapeHtml(ex.name)}"
-            >✕</button>
-          </div>
-        `;
-      });
-    }
-
-    const dayLinesControlsHtml = `
-      <form class="add-line-form" id="addDayLineForm" data-date-key="${day.dateKey}">
-        <input 
-          type="text" 
-          class="input-add-name" 
-          id="newExerciseName" 
-          placeholder="Legg til egen linje / øvelse..." 
-          required 
-          autocomplete="off"
-        />
-        <input 
-          type="text" 
-          class="input-add-target" 
-          id="newExerciseTarget" 
-          placeholder="Mål / reps" 
-          autocomplete="off"
-        />
-        <button type="submit" class="btn-add-line">➕ Legg til</button>
-      </form>
-      ${hasCustomDayLines ? `
-        <div class="day-lines-actions">
-          <button type="button" class="btn-reset-day-lines" id="resetDayLinesBtn" data-date-key="${day.dateKey}">
-            ↩️ Tilbakestill til standardøvelser
-          </button>
-        </div>
-      ` : ''}
-    `;
-
-    card.className = `day-action-card workout ${isCompleted ? 'is-completed' : ''}`;
-    card.innerHTML = `
-      <div class="card-action-bar">
-        <button 
-          id="toggleWorkoutDoneBtn" 
-          class="btn-master-toggle ${isCompleted ? 'btn-completed' : 'btn-pending'}"
-          data-date-key="${day.dateKey}"
-        >
-          ${isCompleted ? '✓ Trening fullført!' : '⚡ Marker trening som fullført'}
-        </button>
-        <button 
-          id="openSkipModalBtn" 
-          class="btn-skip-action"
-          data-date-key="${day.dateKey}"
-          title="Hopp over denne dagen"
-        >
-          ⏭️ Hopp over
-        </button>
-      </div>
-
-      <div class="compact-exercises-list">
-        ${rowsHtml}
-      </div>
-
-      ${dayLinesControlsHtml}
-
-      ${buildAltNoteHtml(day, 'F.eks. +5 kg i sekk, smerte 2/10, eller ekstra sykkeltur...')}
-    `;
-
-    // Sjekkboks event handlers
-    const checks = card.querySelectorAll('.compact-ex-check');
-    checks.forEach(cb => {
-      cb.addEventListener('change', (e) => {
-        const dateKey = e.target.dataset.dateKey;
-        const exId = e.target.dataset.exId;
-        const checked = e.target.checked;
-
-        if (!state.completedExercises[dateKey]) {
-          state.completedExercises[dateKey] = {};
-        }
-        state.completedExercises[dateKey][exId] = checked;
-
-        // Hvis alle øvelsene er krysset av, marker som fullført
-        const currentExs = getDayExercises(day, state);
-        const allDone = currentExs.length > 0 && currentExs.every(ex => !!state.completedExercises[dateKey][ex.id]);
-        if (allDone) {
-          state.completedDays[dateKey] = true;
-          triggerConfetti();
-          triggerVibration();
-        }
-        // Merk: Vi sletter ikke state.completedDays her hvis noen er ukrysset,
-        // slik at fullført kan stå uavhengig av sjekkliste.
-
-        saveState();
-        renderHeaderStats();
-        renderHeatmap();
-        renderSelectedDayView();
-      });
+    card.querySelector('#restoreSkippedDayBtn').addEventListener('click', () => {
+      if (state.skippedDays) delete state.skippedDays[day.dateKey];
+      rebuildPlan();
+      saveState();
+      renderAll();
     });
+    return;
+  }
 
-    // Marker hele treningen som fullført knapp (uavhengig av sjekkliste)
-    const masterBtn = card.querySelector('#toggleWorkoutDoneBtn');
-    if (masterBtn) {
-      masterBtn.addEventListener('click', () => {
-        const currentlyDone = isDayFullyCompleted(day, state);
-        if (currentlyDone) {
-          delete state.completedDays[day.dateKey];
-          if (state.completedExercises[day.dateKey]) {
-            state.completedExercises[day.dateKey] = {};
-          }
-        } else {
-          state.completedDays[day.dateKey] = true;
-          triggerConfetti();
-          triggerVibration();
-        }
-
-        saveState();
-        renderHeaderStats();
-        renderHeatmap();
-        renderSelectedDayView();
-      });
-    }
-
-    // Fjern linje-knapper (✕)
-    const removeBtns = card.querySelectorAll('.btn-remove-line');
-    removeBtns.forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const exId = btn.dataset.exId;
-        const dateKey = btn.dataset.dateKey;
-
-        if (!state.dayExercises[dateKey]) {
-          state.dayExercises[dateKey] = getDayExercises(day, state).map(x => ({ ...x }));
-        }
-        state.dayExercises[dateKey] = state.dayExercises[dateKey].filter(x => x.id !== exId);
-
-        if (state.completedExercises && state.completedExercises[dateKey]) {
-          delete state.completedExercises[dateKey][exId];
-        }
-
-        saveState();
-        renderHeaderStats();
-        renderHeatmap();
-        renderSelectedDayView();
-      });
-    });
-
-    // Skjema for å legge til egen linje på treningsdagen
-    const addForm = card.querySelector('#addDayLineForm');
-    if (addForm) {
-      addForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const nameInput = card.querySelector('#newExerciseName');
-        const targetInput = card.querySelector('#newExerciseTarget');
-        const name = nameInput ? nameInput.value.trim() : '';
-        const target = targetInput ? targetInput.value.trim() : '';
-
-        if (!name) return;
-
-        if (!state.dayExercises[day.dateKey]) {
-          state.dayExercises[day.dateKey] = getDayExercises(day, state).map(x => ({ ...x }));
-        }
-        const newId = `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-        state.dayExercises[day.dateKey].push({
-          id: newId,
-          name,
-          target: target || '3 sett',
-          description: 'Egendefinert linje'
-        });
-
-        saveState();
-        renderHeaderStats();
-        renderHeatmap();
-        renderSelectedDayView();
-      });
-    }
-
-    // Tilbakestill til standardøvelser for dagen
-    const resetLinesBtn = card.querySelector('#resetDayLinesBtn');
-    if (resetLinesBtn) {
-      resetLinesBtn.addEventListener('click', () => {
-        if (confirm('Vil du tilbakestille denne treningsdagen til standardøvelsene?')) {
-          if (state.dayExercises) {
-            delete state.dayExercises[day.dateKey];
-          }
-          saveState();
-          renderHeaderStats();
-          renderHeatmap();
-          renderSelectedDayView();
-        }
-      });
-    }
-
-    // Åpne hopp over-modal knapp
-    const skipBtn = card.querySelector('#openSkipModalBtn');
-    if (skipBtn) {
-      skipBtn.addEventListener('click', () => {
-        openSkipModal(day);
-      });
-    }
-
-    bindAltNoteInput(card, day);
-
-  } else {
-    // Hviledagskort
+  if (!day.isWorkoutDay) {
     card.className = 'day-action-card rest';
     card.innerHTML = `
       <div class="rest-row">
-        <span class="rest-badge-icon">🌿</span>
+        <span class="rest-badge-icon" aria-hidden="true">○</span>
         <div class="rest-row-body">
-          <div class="rest-row-title">Hviledag & Superkompensasjon</div>
+          <div class="rest-row-title">Hviledag</div>
           <div class="rest-row-text">
-            Senen restituerer og danner nytt kollagen i 36–48 timer etter forrige økt. Ingen tung belastning i dag.
+            Senen bruker 36–48 timer mellom øktene. Ingen tung belastning og ingen hopp i dag.
           </div>
         </div>
       </div>
-      ${buildAltNoteHtml(day, 'F.eks. syklet 30 min i stedet, lett gåtur...')}
     `;
-    bindAltNoteInput(card, day);
+    return;
   }
+
+  card.className = `day-action-card workout ${trained ? 'is-completed' : ''}`;
+  card.innerHTML = `
+    <div class="day-counter" aria-live="polite">
+      <div class="day-counter-main"><strong>${progress.checked}</strong> av ${progress.total}</div>
+      <p class="day-counter-note">Samme liste neste økt. Kryssene gjelder bare denne dagen.</p>
+    </div>
+    <div class="card-action-bar">
+      <button id="toggleWorkoutDoneBtn" type="button" class="btn-master-toggle ${trained ? 'btn-completed' : 'btn-pending'}">
+        ${trained ? 'Trening registrert' : 'Marker som trent'}
+      </button>
+      <button id="openSkipModalBtn" type="button" class="btn-skip-action">Hopp over</button>
+    </div>
+    <div class="cat-tabs" role="tablist" aria-label="Øvelsesgrupper">
+      ${filterTab('alle', 'Alle')}
+      ${CATEGORIES.map((category) => filterTab(category.id, `${category.label} ${formatCount(progress.byCategory[category.id].checked, progress.byCategory[category.id].total)}`)).join('')}
+    </div>
+    ${groupsHtml(day, progress)}
+    <form class="add-line-form" id="addDayLineForm">
+      <input type="text" class="input-add-name" id="newExerciseName" placeholder="Legg til øvelse i listen…" required autocomplete="off" />
+      <input type="text" class="input-add-target" id="newExerciseTarget" placeholder="Mål / reps" autocomplete="off" />
+      <select id="newExerciseCategory" class="input-add-category" aria-label="Gruppe">
+        <option value="muskel" ${state.listFilter === 'spenst' ? '' : 'selected'}>Muskelbygging</option>
+        <option value="spenst" ${state.listFilter === 'spenst' ? 'selected' : ''}>Spenst</option>
+      </select>
+      <button type="submit" class="btn-add-line">Legg til</button>
+    </form>
+  `;
+
+  card.querySelectorAll('.cat-tab').forEach((button) => {
+    button.addEventListener('click', () => {
+      state.listFilter = button.dataset.filter;
+      saveState();
+      renderSelectedDayView();
+    });
+  });
+
+  card.querySelectorAll('.compact-ex-check').forEach((checkbox) => {
+    checkbox.addEventListener('change', (event) => {
+      const exId = event.target.dataset.exId;
+      const wasTrained = isDayTrained(day, state);
+      if (!state.completedExercises[day.dateKey]) state.completedExercises[day.dateKey] = {};
+      if (event.target.checked) state.completedExercises[day.dateKey][exId] = true;
+      else delete state.completedExercises[day.dateKey][exId];
+
+      if (!wasTrained && isDayTrained(day, state)) {
+        triggerConfetti();
+        triggerVibration();
+      }
+      saveState();
+      renderHeaderStats();
+      renderHeatmap();
+      renderSelectedDayView();
+    });
+  });
+
+  card.querySelector('#toggleWorkoutDoneBtn').addEventListener('click', () => {
+    const currentlyDone = isDayTrained(day, state);
+    if (currentlyDone) {
+      delete state.completedDays[day.dateKey];
+      if (state.completedExercises[day.dateKey]) state.completedExercises[day.dateKey] = {};
+    } else {
+      state.completedDays[day.dateKey] = true;
+      triggerConfetti();
+      triggerVibration();
+    }
+    saveState();
+    renderHeaderStats();
+    renderHeatmap();
+    renderSelectedDayView();
+  });
+
+  card.querySelectorAll('.btn-remove-line').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const exId = button.dataset.exId;
+      const exercise = (state.exerciseSet || []).find((item) => item.id === exId);
+      const label = exercise ? exercise.name : 'denne øvelsen';
+      if (!confirm(`Fjerne «${label}» fra listen på alle økter?`)) return;
+      state.exerciseSet = (state.exerciseSet || []).filter((item) => item.id !== exId);
+      saveState();
+      renderHeaderStats();
+      renderHeatmap();
+      renderSelectedDayView();
+    });
+  });
+
+  card.querySelector('#addDayLineForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const name = card.querySelector('#newExerciseName').value.trim();
+    const target = card.querySelector('#newExerciseTarget').value.trim();
+    const category = card.querySelector('#newExerciseCategory').value;
+    if (!name) return;
+    state.exerciseSet = (state.exerciseSet || cloneExerciseSet()).concat([{
+      id: `ex-${Date.now()}`,
+      name,
+      target: target || 'Etter behov',
+      description: '',
+      category: categoryOf({ category })
+    }]);
+    saveState();
+    renderHeaderStats();
+    renderHeatmap();
+    renderSelectedDayView();
+  });
+
+  card.querySelector('#openSkipModalBtn').addEventListener('click', () => openSkipModal(day));
 }
 
-/**
- * HTML for «Alternativ trening / notat»-feltet
- */
-function buildAltNoteHtml(day, placeholder) {
-  const note = (state.notes && state.notes[day.dateKey]) || '';
+function filterTab(id, label) {
+  const selected = state.listFilter === id;
+  return `<button type="button" class="cat-tab" role="tab" data-filter="${id}" aria-selected="${selected ? 'true' : 'false'}">${escapeHtml(label)}</button>`;
+}
+
+function groupsHtml(day, progress) {
+  const exercises = getDayExercises(day, state);
+  const visible = CATEGORIES.filter((category) => state.listFilter === 'alle' || state.listFilter === category.id);
+
+  return visible.map((category) => {
+    const list = exercises.filter((exercise) => categoryOf(exercise) === category.id);
+    if (state.listFilter === 'alle' && list.length === 0) return '';
+    const catProgress = progress.byCategory[category.id];
+    const rows = list.length
+      ? list.map((exercise, index) => exerciseRow(day, exercise, index)).join('')
+      : '<div class="no-exercises-msg">Ingen øvelser i denne gruppen. Legg til en under.</div>';
+    return `
+      <section class="ex-group ex-group-${category.id}">
+        <div class="ex-group-head">
+          <h3>${escapeHtml(category.label)}</h3>
+          <span class="ex-group-count">${formatCount(catProgress.checked, catProgress.total)}</span>
+        </div>
+        <p class="ex-group-hint">${escapeHtml(category.hint)}</p>
+        <div class="compact-exercises-list">${rows}</div>
+      </section>
+    `;
+  }).join('');
+}
+
+function exerciseRow(day, exercise, index) {
+  const dayExs = (state.completedExercises && state.completedExercises[day.dateKey]) || {};
+  const isChecked = !!dayExs[exercise.id];
   return `
-    <div class="compact-note-line">
-      <label class="compact-note-label" for="compactDayNote">★ Alternativ trening / notat</label>
-      <input 
-        type="text" 
-        id="compactDayNote" 
-        class="compact-note-input" 
-        data-date-key="${day.dateKey}" 
-        placeholder="${escapeHtml(placeholder)}" 
-        value="${escapeHtml(note)}" 
-      />
+    <div class="compact-ex-row cat-${categoryOf(exercise)} ${isChecked ? 'row-checked' : ''}">
+      <label class="compact-ex-check-label">
+        <input type="checkbox" class="compact-ex-check" data-ex-id="${escapeHtml(exercise.id)}" ${isChecked ? 'checked' : ''} />
+        <span class="ex-idx">${index + 1}</span>
+        <span class="ex-main-text" title="${escapeHtml(exercise.description || '')}">
+          <strong class="ex-name">${escapeHtml(exercise.name)}</strong>
+          <span class="ex-target">${escapeHtml(exercise.target || '')}</span>
+        </span>
+      </label>
+      <button type="button" class="btn-remove-line" data-ex-id="${escapeHtml(exercise.id)}" aria-label="Fjern ${escapeHtml(exercise.name)}">✕</button>
     </div>
   `;
 }
 
-/**
- * Lagrer notat og oppdaterer stjerne i heatmap uten å ødelegge fokus i input
- */
-function bindAltNoteInput(card, day) {
-  const noteInput = card.querySelector('#compactDayNote');
-  if (!noteInput) return;
+function renderGuide() {
+  const mount = document.getElementById('guideMount');
+  if (!mount || mount.dataset.ready === '1') return;
+  mount.dataset.ready = '1';
 
-  noteInput.addEventListener('input', (e) => {
-    if (!state.notes) state.notes = {};
-    const value = e.target.value;
-    if (value.trim()) {
-      state.notes[day.dateKey] = value;
-    } else {
-      delete state.notes[day.dateKey];
-    }
-    saveState();
-    renderHeatmap();
-    // Oppdater kun undertittel-tag uten å re-rendre input (bevarer fokus/markør)
-    const subEl = document.getElementById('selectedDaySub');
-    if (subEl) {
-      const existing = subEl.innerHTML.replace(/\s*·\s*<span class="tag-alt-note">★ Alternativ<\/span>/g, '');
-      if (hasDayNote(day.dateKey, state)) {
-        subEl.innerHTML = `${existing} · <span class="tag-alt-note">★ Alternativ</span>`;
-      } else {
-        subEl.innerHTML = existing;
-      }
-    }
+  const tabs = GUIDE_SECTIONS.map((section, index) => `
+    <button type="button" class="cat-tab" role="tab" data-guide="${section.id}" aria-selected="${index === 0 ? 'true' : 'false'}">
+      ${escapeHtml(section.title)}
+    </button>
+  `).join('');
+
+  const panels = GUIDE_SECTIONS.map((section, index) => `
+    <div class="guide-panel" data-guide-panel="${section.id}" ${index === 0 ? '' : 'hidden'}>
+      <ul>
+        ${section.points.map((point) => `<li>${escapeHtml(point)}</li>`).join('')}
+      </ul>
+      ${section.id === 'muskel' ? calfFormHtml() : ''}
+    </div>
+  `).join('');
+
+  mount.innerHTML = `<div class="guide-tabs" role="tablist">${tabs}</div>${panels}`;
+
+  mount.querySelectorAll('[data-guide]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.guide;
+      mount.querySelectorAll('[data-guide]').forEach((other) => {
+        other.setAttribute('aria-selected', other === button ? 'true' : 'false');
+      });
+      mount.querySelectorAll('[data-guide-panel]').forEach((panel) => {
+        panel.hidden = panel.dataset.guidePanel !== id;
+      });
+    });
   });
+
+  const form = mount.querySelector('#calfForm');
+  if (form) {
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const input = mount.querySelector('#calfCmInput');
+      const error = mount.querySelector('#calfError');
+      const cm = parseCalfCm(input.value);
+      if (cm == null) {
+        error.textContent = 'Skriv omkretsen i centimeter, for eksempel 36,5.';
+        return;
+      }
+      error.textContent = '';
+      state.calfLog = recordCalfMeasurement(state.calfLog, formatDateKey(new Date()), cm);
+      input.value = '';
+      saveState();
+      renderHeaderStats();
+    });
+  }
 }
 
-/**
- * XSS-sikring av strenger
- */
+function calfFormHtml() {
+  return `
+    <form id="calfForm" class="calf-form">
+      <label for="calfCmInput">Ny måling, høyre legg (cm)</label>
+      <div class="calf-form-row">
+        <input id="calfCmInput" inputmode="decimal" placeholder="36,5" autocomplete="off" />
+        <button type="submit" class="btn-add-line">Lagre måling</button>
+      </div>
+      <p id="calfError" class="calf-error" role="alert"></p>
+      <p id="calfLatest" class="calf-latest"></p>
+    </form>
+  `;
+}
+
+function updateCalfReadout() {
+  const el = document.getElementById('calfLatest');
+  if (!el) return;
+  const latest = latestCalfMeasurement(state);
+  if (!latest) {
+    el.textContent = `Ingen ny måling lagret. Utgangspunktet er ${CALF_START_CM} cm, målet er ${CALF_TARGET_CM} cm innen 25. januar.`;
+    return;
+  }
+  const when = formatNorwegianDate(parseDateKey(latest.dateKey), true);
+  if (latest.cm >= CALF_TARGET_CM) {
+    el.textContent = `Siste måling ${when}: ${formatCm(latest.cm)} cm. Målet på ${CALF_TARGET_CM} cm er nådd.`;
+    return;
+  }
+  const left = Math.round((CALF_TARGET_CM - latest.cm) * 10) / 10;
+  el.textContent = `Siste måling ${when}: ${formatCm(latest.cm)} cm. ${formatCm(left)} cm igjen til ${CALF_TARGET_CM}.`;
+}
+
 function escapeHtml(str) {
   if (!str) return '';
   return String(str)
@@ -917,9 +832,6 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-/**
- * Konfetti ved fullføring
- */
 let confettiAnimId = null;
 let confettiSafetyTimeout = null;
 
@@ -930,7 +842,6 @@ function triggerConfetti() {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // Stopp eventuell pågående animasjon og sikkerhetstimer
   if (confettiAnimId) {
     cancelAnimationFrame(confettiAnimId);
     confettiAnimId = null;
@@ -974,7 +885,6 @@ function triggerConfetti() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   }
 
-  // Sikkerhetsutløp slik at konfetti forsvinner selv ved bakgrunnsfane
   confettiSafetyTimeout = setTimeout(cleanUp, 3000);
 
   function animate() {
@@ -982,7 +892,7 @@ function triggerConfetti() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       let active = false;
 
-      particles.forEach(p => {
+      particles.forEach((p) => {
         p.x += p.vx;
         p.y += p.vy;
         p.vy += p.gravity;
@@ -1001,11 +911,8 @@ function triggerConfetti() {
         }
       });
 
-      if (active) {
-        confettiAnimId = requestAnimationFrame(animate);
-      } else {
-        cleanUp();
-      }
+      if (active) confettiAnimId = requestAnimationFrame(animate);
+      else cleanUp();
     } catch (err) {
       console.error('Konfetti animasjonsfeil:', err);
       cleanUp();
@@ -1015,18 +922,16 @@ function triggerConfetti() {
   confettiAnimId = requestAnimationFrame(animate);
 }
 
-/**
- * Haptisk tilbakemelding
- */
 function triggerVibration() {
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     try {
       navigator.vibrate([30, 40, 30]);
-    } catch (e) {}
+    } catch (e) {
+      // Vibrasjon er valgfritt.
+    }
   }
 }
 
-// Start app
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
     init();
