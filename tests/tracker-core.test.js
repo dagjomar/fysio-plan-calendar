@@ -9,13 +9,25 @@ import {
   generatePlan,
   calculateStats,
   isDayFullyCompleted,
-  hasDayNote,
+  isDayTrained,
   getDayExercises,
+  getDayProgress,
   extendDateByWeeks,
   formatNorwegianDate,
   formatDateKey,
+  formatCount,
+  parseCalfCm,
+  recordCalfMeasurement,
+  latestCalfMeasurement,
   getMotivationalMessage,
-  DEFAULT_EXERCISES,
+  calculateCurrentStreak,
+  getTrainingNudge,
+  cloneExerciseSet,
+  GUIDE_SECTIONS,
+  PLAN_END,
+  PLAN_END_LABEL,
+  CALF_START_CM,
+  CALF_TARGET_CM,
   STANDARD_EXERCISES
 } from '../tracker-core.js';
 
@@ -35,8 +47,8 @@ test('generatePlan genererer riktig antall dager og uker fra 15. sep til 15. okt
   assert.equal(plan.days[0].dayName, 'Tirsdag');
   assert.equal(plan.days[0].isWorkoutDay, true);
   assert.equal(plan.days[0].workoutNumber, 1);
-  // Standardøvelser avtalt med fysioterapeut: Ett-beins tåhev m/ drop-sett og Bulgarsk utfall
-  assert.equal(plan.days[0].exercises.length, 2);
+  // Sju valg i to grupper. Ikke alle må tas samme økt.
+  assert.equal(plan.days[0].exercises.length, 7);
 
   // Andre dag er 16. sep (onsdag) og skal være hviledag
   assert.equal(plan.days[1].dateKey, '2026-09-16');
@@ -81,7 +93,7 @@ test('calculateStats beregner fullførte økter og prosentandel korrekt', () => 
     },
     completedExercises: {
       '2026-09-17': {
-        'ex-1': true,
+        'ex-manual': true,
         'ex-2': true
       }
     }
@@ -90,16 +102,17 @@ test('calculateStats beregner fullførte økter og prosentandel korrekt', () => 
   assert.equal(stats2.completedWorkouts, 2);
   assert.equal(stats2.percentage, 13); // 2 / 16 = 12.5% -> 13%
 
-  // Delvis fullført økt (kun 1 av 2 øvelser) skal ikke telle som fullført hvis ikke eksplisitt markert
+  // Én avkrysning er nok til at dagen teller som trent
   const state3 = {
     completedExercises: {
       '2026-09-19': {
-        'ex-1': true
+        'ex-manual': true
       }
     }
   };
   const stats3 = calculateStats(plan, state3);
-  assert.equal(stats3.completedWorkouts, 0);
+  assert.equal(stats3.completedWorkouts, 1);
+  assert.equal(stats3.percentage, 6);
 });
 
 test('Flere skift og tilbakestilling av skipped dager', () => {
@@ -138,7 +151,7 @@ test('isDayFullyCompleted fungerer for både hele dager og individuelle øvelser
   const state = {
     completedExercises: {
       '2026-09-15': {
-        'ex-1': true,
+        'ex-manual': true,
         'ex-2': true
       }
     }
@@ -282,15 +295,6 @@ test('calculateStats håndterer skippede dager korrekt', () => {
   assert.equal(isDayFullyCompleted(plan.days[2], state), false);
 });
 
-test('hasDayNote gjenkjenner ikke-tomme notater for alternativ trening', () => {
-  assert.equal(hasDayNote('2026-09-16', {}), false);
-  assert.equal(hasDayNote('2026-09-16', { notes: {} }), false);
-  assert.equal(hasDayNote('2026-09-16', { notes: { '2026-09-16': '' } }), false);
-  assert.equal(hasDayNote('2026-09-16', { notes: { '2026-09-16': '   ' } }), false);
-  assert.equal(hasDayNote('2026-09-16', { notes: { '2026-09-16': 'Syklet 30 min' } }), true);
-  assert.equal(hasDayNote('2026-09-15', { notes: { '2026-09-16': 'Syklet 30 min' } }), false);
-});
-
 test('isDayFullyCompleted tillater å sette fullført uavhengig av sjekkliste', () => {
   const plan = generatePlan('2026-09-15', '2026-11-15', 24);
   const day0 = plan.days[0]; // 15. sep
@@ -302,7 +306,7 @@ test('isDayFullyCompleted tillater å sette fullført uavhengig av sjekkliste', 
     },
     completedExercises: {
       '2026-09-15': {
-        'ex-1': false
+        'ex-manual': false
       }
     }
   };
@@ -316,10 +320,10 @@ test('getDayExercises støtter egne linjer og fjerning av linjer per treningsdag
   const plan = generatePlan('2026-09-15', '2026-11-15', 24);
   const day0 = plan.days[0];
 
-  // Standard gir 2 øvelser
+  // Standard gir de sju øvelsene i den nye planen
   const defaultExs = getDayExercises(day0, {});
-  assert.equal(defaultExs.length, 2);
-  assert.equal(defaultExs[0].name, 'Ett-beins tåhev (m/ drop-sett)');
+  assert.equal(defaultExs.length, 7);
+  assert.equal(defaultExs[0].name, 'Ett-beins tåhev med manual i høyre hånd');
 
   // Med egne linjer lagret i state.dayExercises
   const stateWithCustom = {
@@ -344,16 +348,23 @@ test('extendDateByWeeks utvider sluttdatoen korrekt', () => {
   assert.equal(extendedNov, '2026-12-13');
 });
 
-test('Standard generatePlan oppretter utvidet kalender ut desember (108 dager, 54 økter til 31. desember)', () => {
+test('Standard generatePlan går til 25. januar 2027 (133 dager, 67 økter)', () => {
   const plan = generatePlan();
   assert.equal(plan.startDateStr, '2026-09-15');
-  assert.equal(plan.endDateStr, '2026-12-31');
-  assert.equal(plan.totalDays, 108);
-  assert.equal(plan.totalWorkoutDays, 54);
-  assert.equal(plan.totalRestDays, 54);
-  assert.equal(plan.weeks.length, 16);
+  assert.equal(plan.endDateStr, PLAN_END);
+  assert.equal(plan.endDateStr, '2027-01-25');
+  assert.equal(plan.totalDays, 133);
+  assert.equal(plan.totalWorkoutDays, 67);
+  assert.equal(plan.totalRestDays, 66);
+  assert.equal(plan.weeks.length, 19);
   assert.equal(plan.weeks[0].rehabWeek, 24);
-  assert.equal(plan.weeks[plan.weeks.length - 1].rehabWeek, 39);
+  assert.equal(plan.weeks[plan.weeks.length - 1].rehabWeek, 42);
+
+  const last = plan.days[plan.days.length - 1];
+  assert.equal(last.dateKey, '2027-01-25');
+  assert.equal(last.dayName, 'Mandag');
+  assert.equal(last.isWorkoutDay, true);
+  assert.equal(last.workoutNumber, 67);
 });
 
 test('generatePlan kan opprette kalender til spesifiserte datoer som 15. nov og 15. des', () => {
@@ -368,12 +379,25 @@ test('generatePlan kan opprette kalender til spesifiserte datoer som 15. nov og 
   assert.equal(planDes15.totalRestDays, 46);
 });
 
-test('STANDARD_EXERCISES inneholder kun de to avtalte øvelsene fra fysioterapeut 12. oktober', () => {
-  assert.equal(STANDARD_EXERCISES.length, 2);
-  assert.equal(STANDARD_EXERCISES[0].name, 'Ett-beins tåhev (m/ drop-sett)');
-  assert.ok(STANDARD_EXERCISES[0].name.includes('drop-sett'));
-  assert.ok(STANDARD_EXERCISES[0].description.includes('tobeins opp og ett bein ned til failure'));
-  assert.equal(STANDARD_EXERCISES[1].name, 'Bulgarsk utfall');
+test('STANDARD_EXERCISES er 5–7 valg fordelt på muskelbygging og spenst', () => {
+  assert.ok(STANDARD_EXERCISES.length >= 5 && STANDARD_EXERCISES.length <= 7);
+  assert.equal(STANDARD_EXERCISES.length, 7);
+
+  const muskel = STANDARD_EXERCISES.filter((ex) => ex.category === 'muskel');
+  const spenst = STANDARD_EXERCISES.filter((ex) => ex.category === 'spenst');
+  assert.equal(muskel.length, 3);
+  assert.equal(spenst.length, 4);
+
+  assert.equal(STANDARD_EXERCISES[0].id, 'ex-manual');
+  assert.equal(STANDARD_EXERCISES[0].name, 'Ett-beins tåhev med manual i høyre hånd');
+  assert.match(STANDARD_EXERCISES[0].target, /3 sett × 8/);
+  const drop = STANDARD_EXERCISES.find((ex) => ex.id === 'ex-drop');
+  assert.ok(drop.description.includes('tobeins opp og ett bein ned til failure'));
+
+  const ids = new Set(STANDARD_EXERCISES.map((ex) => ex.id));
+  assert.equal(ids.size, STANDARD_EXERCISES.length);
+  assert.ok(STANDARD_EXERCISES.some((ex) => ex.name.includes('trappetrinn')));
+  assert.ok(STANDARD_EXERCISES.some((ex) => /cageball/i.test(ex.name) && /skøyte/i.test(ex.name)));
 });
 
 test('isDayFullyCompleted og calculateStats håndterer delvis avkrysning med uavhengig fullført', () => {
@@ -387,7 +411,7 @@ test('isDayFullyCompleted og calculateStats håndterer delvis avkrysning med uav
     },
     completedExercises: {
       [day0.dateKey]: {
-        'ex-1': true,
+        'ex-manual': true,
         'ex-2': false
       }
     }
@@ -417,4 +441,124 @@ test('getDayExercises returnerer tom liste hvis alle linjer fjernes', () => {
   // Men hvis completedDays settes til true, er dagen fullført selv med 0 øvelser
   state.completedDays = { [day0.dateKey]: true };
   assert.equal(isDayFullyCompleted(day0, state), true);
+});
+
+test('getDayProgress teller avkrysning per dag og per gruppe', () => {
+  const plan = generatePlan('2026-09-15', '2026-09-21', 24);
+  const first = plan.days[0];
+  const second = plan.days[2];
+
+  const state = {
+    exerciseSet: cloneExerciseSet(),
+    completedExercises: {
+      [first.dateKey]: {
+        'ex-manual': true,
+        'ex-drop': true,
+        'ex-gulv': true
+      }
+    }
+  };
+
+  const progress = getDayProgress(first, state);
+  assert.equal(progress.total, 7);
+  assert.equal(progress.checked, 3);
+  assert.equal(formatCount(progress.checked, progress.total), '3 av 7');
+  assert.equal(progress.byCategory.muskel.checked, 2);
+  assert.equal(progress.byCategory.muskel.total, 3);
+  assert.equal(formatCount(progress.byCategory.muskel.checked, progress.byCategory.muskel.total), '2 av 3');
+  assert.equal(progress.byCategory.spenst.checked, 1);
+  assert.equal(progress.byCategory.spenst.total, 4);
+
+  const nextDay = getDayProgress(second, state);
+  assert.equal(nextDay.checked, 0);
+  assert.equal(nextDay.total, 7);
+  assert.equal(isDayTrained(first, state), true);
+  assert.equal(isDayTrained(second, state), false);
+
+  // Samme liste på begge økter
+  assert.equal(getDayExercises(first, state).length, getDayExercises(second, state).length);
+  assert.equal(getDayExercises(first, state)[0].id, getDayExercises(second, state)[0].id);
+});
+
+test('serien teller trente økter og hopper over en uferdig dag i dag', () => {
+  const plan = generatePlan('2026-09-15', '2026-10-15', 24);
+  const today = new Date(2026, 8, 21); // mandag 21. sep, treningsdag
+  const state = {
+    completedDays: {
+      '2026-09-15': true,
+      '2026-09-17': true,
+      '2026-09-19': true
+    }
+  };
+
+  assert.equal(calculateCurrentStreak(plan, state, today), 3);
+
+  const missedMiddle = {
+    completedDays: {
+      '2026-09-15': true,
+      '2026-09-17': true
+    }
+  };
+  assert.equal(calculateCurrentStreak(plan, missedMiddle, today), 0);
+
+  const restDay = new Date(2026, 8, 20); // søndag 20. sep
+  assert.equal(calculateCurrentStreak(plan, state, restDay), 3);
+
+  const stats = calculateStats(plan, state, today);
+  assert.equal(stats.currentStreak, 3);
+  assert.equal(stats.milestone.latest, null);
+  assert.equal(stats.milestone.next, 5);
+  assert.equal(stats.nudge.type, 'today');
+});
+
+test('påminnelse skiller treningsdag i dag fra en økt som ikke er registrert', () => {
+  const plan = generatePlan('2026-09-15', '2026-10-15', 24);
+  const today = new Date(2026, 8, 17);
+  const nudge = getTrainingNudge(plan, {}, today);
+  assert.equal(nudge.type, 'today');
+  assert.match(nudge.text, /treningsdag/);
+
+  const afterMiss = getTrainingNudge(plan, {}, new Date(2026, 8, 18));
+  assert.equal(afterMiss.type, 'missed');
+  assert.match(afterMiss.text, /17\. sep/);
+});
+
+test('eldre avkrysning utenfor listen holder dagen grønn', () => {
+  const plan = generatePlan('2026-09-15', '2026-09-17', 24);
+  const day = plan.days[0];
+  const state = {
+    exerciseSet: cloneExerciseSet(),
+    completedExercises: {
+      [day.dateKey]: { 'ex-2': true }
+    }
+  };
+  assert.equal(isDayTrained(day, state), true);
+  assert.equal(getDayProgress(day, state).checked, 0);
+});
+
+test('legg-omkrets godtar komma og holder siste måling', () => {
+  assert.equal(parseCalfCm('36,5'), 36.5);
+  assert.equal(parseCalfCm('37'), 37);
+  assert.equal(parseCalfCm(''), null);
+  assert.equal(parseCalfCm('10'), null);
+
+  const log = recordCalfMeasurement([], '2026-11-30', CALF_START_CM);
+  const replaced = recordCalfMeasurement(log, '2026-11-30', 36.5);
+  const withJanuary = recordCalfMeasurement(replaced, '2027-01-25', CALF_TARGET_CM);
+  assert.equal(replaced.length, 1);
+  assert.equal(latestCalfMeasurement({ calfLog: withJanuary }).cm, 37);
+});
+
+test('guiden nevner perioden, leggen, manualen, spenst og idretten', () => {
+  const text = GUIDE_SECTIONS.map((section) => section.points.join(' ')).join(' ');
+  assert.match(text, /25\. januar 2027/);
+  assert.equal(PLAN_END_LABEL, '25. januar 2027');
+  assert.match(text, /36 cm/);
+  assert.match(text, /37 cm/);
+  assert.match(text, /manual i høyre hånd/);
+  assert.match(text, /8 repetisjoner, 3 sett/);
+  assert.match(text, /trappetrinn/);
+  assert.match(text, /cageball/);
+  assert.match(text, /skøyter/);
+  assert.equal(GUIDE_SECTIONS.map((section) => section.id).join(','), 'slik,muskel,spenst');
 });
